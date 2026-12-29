@@ -1,0 +1,78 @@
+diff --git a/modules/common/Config.qml b/modules/common/Config.qml
+index 98f73f4..2b14760 100644
+--- a/modules/common/Config.qml
++++ b/modules/common/Config.qml
+@@ -481,6 +481,15 @@ Singleton {
+                         property string sizeMode: "1x3" 
+                     }
+ 
++                    property JsonObject appShortcuts: JsonObject {
++                        property bool enable: false
++                        property string placementStrategy: "free"
++                        property real x: 600
++                        property real y: 300
++                        property real z: 0
++                        property list<string> apps: []
++                    }
++
+                     property JsonObject customText: JsonObject {
+                         property bool enable: false
+                         property string placementStrategy: "free"
+diff --git a/modules/ii/background/WidgetsLoader.qml b/modules/ii/background/WidgetsLoader.qml
+index 7babb8b..9d153a0 100644
+--- a/modules/ii/background/WidgetsLoader.qml
++++ b/modules/ii/background/WidgetsLoader.qml
+@@ -20,6 +20,7 @@ import qs.modules.ii.background.widgets.notes
+ import qs.modules.ii.background.widgets.todo
+ import qs.modules.ii.background.widgets.timers
+ import qs.modules.ii.background.widgets.customtext
++import qs.modules.ii.background.widgets.appshortcuts
+ 
+ Item {
+     id: root
+@@ -49,6 +50,7 @@ Item {
+             { key: "todo" },
+             { key: "timers" },
+             { key: "customText" },
++            { key: "appShortcuts" },
+         ]
+ 
+         delegate: FadeLoader {
+@@ -81,6 +83,7 @@ Item {
+                     case "todo":        return todoComp
+                     case "timers":      return timersComp
+                     case "customText":  return customTextComp
++                    case "appShortcuts": return appShortcutsComp
+                 }
+                 return null
+             }
+@@ -269,6 +272,17 @@ Item {
+             wallpaperItem: root.wallpaperItem
+         }
+     }
++    Component {
++        id: appShortcutsComp
++        AppShortcutsWidget {
++            screenWidth: root.screen.width
++            screenHeight: root.screen.height
++            scaledScreenWidth: root.screen.width
++            scaledScreenHeight: root.screen.height
++            wallpaperScale: 1
++            wallpaperItem: root.wallpaperItem
++        }
++    }
+     Component {
+         id: customTextComp
+         CustomTextWidget {
+diff --git a/services/DesktopWidgets.qml b/services/DesktopWidgets.qml
+index c114926..88d6d69 100644
+--- a/services/DesktopWidgets.qml
++++ b/services/DesktopWidgets.qml
+@@ -8,6 +8,7 @@ Singleton {
+     id: root
+ 
+     readonly property var catalog: [
++        { key: "appShortcuts", icon: "apps",             name: Translation.tr("App shortcuts") },
+         { key: "clock",       icon: "schedule",          name: Translation.tr("Clock") },
+         { key: "weather",     icon: "partly_cloudy_day", name: Translation.tr("Weather") },
+         { key: "calendar",    icon: "calendar_month",    name: Translation.tr("Calendar") },
