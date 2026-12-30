@@ -19,7 +19,7 @@ A honeycomb of app launchers for the [end4-pC](https://github.com/pctrade/end4-p
 
 Unfolding is smooth and can be reversed halfway, and hovered cells zoom while their neighbours give way. Dragging an icon moves the whole widget (with free placement and unlocked widgets).
 
-Screenshots below show the first version, without groups.
+![Closed](docs/closed.png)
 
 ![Unfolding](docs/unfold.gif)
 

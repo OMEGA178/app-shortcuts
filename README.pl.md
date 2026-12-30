@@ -19,7 +19,7 @@ Skróty do programów w układzie plastra miodu na pulpicie [end4-pC](https://gi
 
 Rozwijanie jest płynne i można je zawrócić w pół drogi, a plaster pod myszką rośnie i odsuwa sąsiadów. Przeciągnięcie za ikonę przesuwa cały widżet (przy swobodnym położeniu i odblokowanych widżetach).
 
-Zrzuty poniżej pokazują pierwszą wersję, bez grup.
+![Zwinięty widżet](docs/closed.png)
 
 ![Rozwijanie](docs/unfold.gif)
 
