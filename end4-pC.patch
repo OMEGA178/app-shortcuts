@@ -2,7 +2,7 @@ diff --git a/modules/common/Config.qml b/modules/common/Config.qml
 index 98f73f4..2b14760 100644
 --- a/modules/common/Config.qml
 +++ b/modules/common/Config.qml
-@@ -481,6 +481,15 @@ Singleton {
+@@ -481,6 +481,16 @@ Singleton {
                          property string sizeMode: "1x3" 
                      }
  
@@ -13,6 +13,7 @@ index 98f73f4..2b14760 100644
 +                        property real y: 300
 +                        property real z: 0
 +                        property list<string> apps: []
++                        property list<var> groups: [] // { name, icon, color, apps }
 +                    }
 +
                      property JsonObject customText: JsonObject {

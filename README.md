@@ -2,24 +2,34 @@
 
 # App shortcuts
 
-A honeycomb of app launchers for the [end4-pC](https://github.com/pctrade/end4-pC) desktop. Five apps stay visible, the rest unfold on hover.
-
-Unfolding is smooth and can be reversed halfway. Dragging an icon moves the whole widget (with free placement and unlocked widgets).
-
-![Unfolding](docs/unfold.gif)
+A honeycomb of app launchers for the [end4-pC](https://github.com/pctrade/end4-pC) desktop. Five favourites stay visible; hovering shows your colour-coded groups.
 
 | Action | Result |
 |---|---|
-| **+** | add an app |
+| hover the widget | show the groups |
+| hover a group | show its apps below |
+| **+** | add an app or a new group |
 | left click | launch |
 | hold left button | rearrange |
-| double right click | remove |
+| drag an icon onto a group, or next to one of its apps | add it to the group |
+| drag an icon onto **+** | new group with that app |
+| drag an icon from a group to the main rows | take it out |
+| right click a group | name, colour, icon, delete |
+| double right click an app | remove |
+
+Unfolding is smooth and can be reversed halfway, and hovered cells zoom while their neighbours give way. Dragging an icon moves the whole widget (with free placement and unlocked widgets).
+
+Screenshots below show the first version, without groups.
+
+![Unfolding](docs/unfold.gif)
 
 ## Install
 ```sh
 ./install.sh en
 ```
 Restart the shell (Ctrl+Super+R) and add **App shortcuts** from the desktop widgets list.
+
+Updating from the first version: run the same install command again. If icons are blank after a shell reload, restart the shell (Ctrl+Super+R).
 
 ## Best suited for
 Linux with end4-pC.

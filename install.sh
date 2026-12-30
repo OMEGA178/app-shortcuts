@@ -13,6 +13,12 @@ cd "$shell"
 # otherwise git apply silently skips everything when a parent directory is a repository
 GIT_CEILING_DIRECTORIES=$(dirname "$(pwd -P)")
 export GIT_CEILING_DIRECTORIES
+# upgrade from the first release: the widget settings gained a "groups" list
+config=modules/common/Config.qml
+if grep -q 'property JsonObject appShortcuts' "$config" && ! grep -q 'property list<var> groups' "$config"; then
+    sed -i '/property JsonObject appShortcuts/,/}/ s|^\( *\)property list<string> apps: \[\]$|&\n\1property list<var> groups: [] // { name, icon, color, apps }|' "$config"
+fi
+
 if ! git apply --reverse --check "$here/end4-pC.patch" 2>/dev/null; then
     git apply --check "$here/end4-pC.patch"
     git apply "$here/end4-pC.patch"

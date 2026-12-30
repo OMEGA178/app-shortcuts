@@ -10,8 +10,10 @@ import qs.modules.ii.background.widgets
 import "Lang.js" as Lang
 
 /*
- * App shortcuts in a honeycomb. Five stay visible, the rest unfold on hover.
+ * App launchers in a honeycomb: favourites in the top row, coloured groups below.
  * Left click: launch. Double right click: remove. Hold left: rearrange.
+ * Groups: drag an icon onto a group, next to one of its apps, or onto "+" for a new group.
+ * Hover a group to see its apps below; drag one back to the main rows to take it out.
  */
 AbstractBackgroundWidget {
     id: root
@@ -31,16 +33,57 @@ AbstractBackgroundWidget {
     readonly property real rowH: cellH * 0.75
     readonly property real pad: 14
 
-    implicitWidth: cellW * 3 + pad * 2
-    implicitHeight: rowH * 2 + cellH + pad * 2
+    // fixed rows: favourites, groups, then ungrouped apps and the open group
+    readonly property int groupsPerRow: 7
+    readonly property int extrasPerRow: 6
+    implicitWidth: cellW * 6 + pad * 2
+    implicitHeight: cellH + pad * 2
 
     readonly property var apps: Array.from(root.configEntry.apps)
+    readonly property var groups: Array.from(root.configEntry.groups)
     property bool picking: false
     property bool editing: false
     property bool expanded: false
     property int hoverCount: 0
-    property int dragIndex: -1
+    property string dragId: ""
+    property int openGroup: -1
+    property int wantedGroup: -1
+    property int namingGroup: -1
+    property bool adding: false
+    // centre of the hovered cell: its neighbours move slightly away
+    property point hot: Qt.point(-10000, -10000)
     readonly property bool hovering: containsMouse || hoverCount > 0
+
+    // while expanded the whole box counts as hovered, including the gaps
+    readonly property rect reach: {
+        const points = [plusPos, slotPos(0)].concat(Array.from(islandPos))
+        for (let g = 0; g < groups.length; g++) points.push(groupPos(g))
+        for (let i = baseCount; i < apps.length; i++) points.push(slotPos(i))
+        const xs = points.map(p => p.x), ys = points.map(p => p.y)
+        const left = Math.min(0, ...xs) - 20, top = Math.min(0, ...ys) - 36
+        return Qt.rect(left, top, Math.max(width, Math.max(...xs) + cellW + 20) - left,
+                       Math.max(height, Math.max(...ys) + cellH + 20) - top)
+    }
+    containmentMask: QtObject {
+        function contains(point: point): bool {
+            const r = root.expanded ? root.reach : Qt.rect(0, 0, root.width, root.height)
+            return point.x >= r.x && point.y >= r.y && point.x <= r.x + r.width && point.y <= r.y + r.height
+        }
+    }
+
+    readonly property var palette: ["#ef6c6c", "#f0a04b", "#e5d05a", "#6cc070", "#4fb8c9", "#6c8cef", "#b07ce8", "#e87cb4"]
+    function groupColor(g) { return groups[g]?.color ?? palette[Math.max(0, g) % palette.length] }
+    onNamingGroupChanged: if (!picking) GlobalStates.desktopWidgetKeyboardFocus = namingGroup >= 0
+
+    readonly property var presets: [
+        { name: Lang.t.games, icon: "sports_esports" },
+        { name: Lang.t.internet, icon: "public" },
+        { name: Lang.t.tools, icon: "build" },
+        { name: Lang.t.system, icon: "settings" },
+        { name: Lang.t.media, icon: "movie" },
+        { name: Lang.t.work, icon: "code" },
+        { name: Lang.t.other, icon: "folder" }
+    ]
 
     onHoveringChanged: {
         if (hovering) { collapseTimer.stop(); expanded = true }
@@ -48,12 +91,20 @@ AbstractBackgroundWidget {
     }
     Timer {
         id: collapseTimer
-        interval: 450
+        interval: 900
         onTriggered: {
-            if (root.hovering || root.dragIndex >= 0) return
+            if (root.hovering || root.dragId !== "" || root.namingGroup >= 0) return
             root.expanded = false
             root.editing = false
+            root.namingGroup = -1
+            root.adding = false
         }
+    }
+    // short delay so that crossing another group does not switch the open one
+    Timer {
+        id: groupTimer
+        interval: root.openGroup < 0 ? 60 : 220
+        onTriggered: root.openGroup = root.wantedGroup
     }
 
     Binding {
@@ -67,63 +118,157 @@ AbstractBackgroundWidget {
     // one shared unfold animation: icons start in turn and can reverse halfway
     property real progress: expanded ? 1 : 0
     Behavior on progress { NumberAnimation { duration: 380 } }
-    readonly property point center: Qt.point(pad + cellW, pad + rowH * 0.5)
+    onProgressChanged: if (progress === 0) openGroup = -1
+    property real islandProgress: 0
+    NumberAnimation {
+        id: islandAnim
+        target: root; property: "islandProgress"
+        from: 0; to: 1; duration: 340
+    }
+    onOpenGroupChanged: if (openGroup >= 0) islandAnim.restart()
+    readonly property point center: Qt.point(width / 2 - cellW / 2, pad)
 
     function spring(u) {
         const v = u - 1
         return 1 + 2.2 * v * v * v + 1.2 * v * v
     }
 
-    // hex grid: q = column, r = row
-    function cellPos(q, r) {
-        return Qt.point(pad + cellW * (q + r / 2), pad + rowH * r)
+    // cell i of "count" in a centred row; rows interlock like a honeycomb
+    function rowPos(row, count, i) {
+        const shift = (count + row) % 2 === 0 ? cellW / 2 : 0
+        return Qt.point(width / 2 - count * cellW / 2 + i * cellW + shift, pad + rowH * row)
     }
-    readonly property var baseCells: [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1]]
-    readonly property point plusPos: cellPos(0, 2)
-
-    // free cells around the base, nearest ring first, only those on screen
-    readonly property var outerPos: {
-        const taken = baseCells.concat([[0, 2]]).map(c => c[0] + "," + c[1])
-        const cx = pad + cellW * 1.5, cy = pad + rowH + cellH / 2
-        const found = []
-        for (let r = -6; r <= 8; r++) {
-            for (let q = -10; q <= 10; q++) {
-                if (taken.includes(q + "," + r)) continue
-                const p = cellPos(q, r)
-                const sx = root.targetX + p.x, sy = root.targetY + p.y
-                if (sx < 0 || sy < 0 || sx + cellW > root.screenWidth || sy + cellH > root.screenHeight) continue
-                const dx = p.x + cellW / 2 - cx, dy = p.y + cellH / 2 - cy
-                found.push({ x: p.x, y: p.y, ring: Math.round(Math.hypot(dx, dy) / cellW), angle: Math.atan2(dy, dx) })
-            }
-        }
-        found.sort((a, b) => a.ring - b.ring || a.angle - b.angle)
-        return found
-    }
+    readonly property int groupRows: Math.ceil(groups.length / groupsPerRow)
+    readonly property int extraApps: Math.max(0, apps.length - baseCount)
+    readonly property int lastRow: groupRows + Math.ceil(extraApps / extrasPerRow)
+    readonly property int extraCount: groups.length + extraApps
 
     function slotPos(i) {
-        if (i < 0) return plusPos
-        if (i < baseCount) return cellPos(baseCells[i][0], baseCells[i][1])
-        const p = outerPos[i - baseCount]
-        return p ? Qt.point(p.x, p.y) : plusPos
+        if (i < baseCount) return rowPos(0, baseCount, i)
+        const k = i - baseCount, row = Math.floor(k / extrasPerRow)
+        return rowPos(1 + groupRows + row, Math.min(extrasPerRow, extraApps - row * extrasPerRow), k % extrasPerRow)
+    }
+    function groupPos(g) {
+        const row = Math.floor(g / groupsPerRow)
+        return rowPos(1 + row, Math.min(groupsPerRow, groups.length - row * groupsPerRow), g % groupsPerRow)
+    }
+    // the "+" button at the end of the favourites row
+    readonly property point plusPos: Qt.point(width / 2 + baseCount * cellW / 2 - 8, pad)
+
+    // open group: under the widget, below its cell (above it near the bottom of the screen)
+    readonly property var islandPos: {
+        const group = groups[openGroup]
+        if (!group || group.apps.length === 0) return []
+        const n = group.apps.length, perRow = Math.min(4, n), rows = Math.ceil(n / perRow)
+        const blockWidth = cellW * (perRow + (rows > 1 ? 0.5 : 0))
+        let top = pad + rowH * (lastRow + 1) + 48
+        if (targetY + top + rowH * (rows - 1) + cellH > screenHeight) top = pad - rowH * rows - 48
+        const wanted = groupPos(openGroup).x + cellW / 2 - blockWidth / 2
+        const left = Math.max(-targetX, Math.min(wanted, screenWidth - targetX - blockWidth))
+        return group.apps.map((a, i) => {
+            const row = Math.floor(i / perRow)
+            return Qt.point(left + cellW * (i % perRow + (row % 2) / 2), top + rowH * row)
+        })
     }
 
+    function copyGroups() { return JSON.parse(JSON.stringify(groups)) }
+    function save(nextApps, nextGroups) {
+        if (nextGroups.length !== groups.length) {
+            root.openGroup = -1
+            root.namingGroup = -1
+            groupTimer.stop()
+        }
+        root.configEntry.apps = nextApps
+        root.configEntry.groups = nextGroups
+    }
+
+    function hasApp(id) {
+        return root.apps.includes(id) || root.groups.some(g => g.apps.includes(id))
+    }
     function addApp(id) {
-        if (!root.apps.includes(id)) root.configEntry.apps = root.apps.concat([id])
+        if (!hasApp(id)) root.configEntry.apps = root.apps.concat([id])
     }
     function removeApp(id) {
-        root.configEntry.apps = root.apps.filter(a => a !== id)
+        save(root.apps.filter(a => a !== id),
+             copyGroups().map(g => Object.assign(g, { apps: g.apps.filter(a => a !== id) })))
     }
-    function moveApp(from, x, y) {
-        let best = from, bestDist = cellW
-        for (let i = 0; i < root.apps.length; i++) {
-            const p = slotPos(i)
-            const d = Math.hypot(p.x - x, p.y - y)
-            if (d < bestDist) { best = i; bestDist = d }
+    function dissolveGroup(g) {
+        const next = copyGroups()
+        const gone = next.splice(g, 1)[0]
+        if (gone) save(root.apps.concat(gone.apps), next)
+    }
+    function addGroup(ids) {
+        const next = copyGroups()
+        next.push({ name: Lang.t.group + " " + (next.length + 1), icon: "folder", color: palette[next.length % palette.length], apps: ids })
+        save(root.apps.filter(a => !ids.includes(a)), next)
+        root.adding = false
+        root.namingGroup = next.length - 1
+    }
+    function editGroup(g, changes) {
+        const next = copyGroups()
+        if (!next[g]) return
+        Object.assign(next[g], changes)
+        root.configEntry.groups = next
+    }
+
+    // group that an icon from the main rows joins when dropped here (-1: none):
+    // on a group cell, or right next to an app of the open group
+    function joinTarget(x, y) {
+        const dist = p => Math.hypot(p.x - x, p.y - y)
+        for (let g = 0; g < groups.length; g++)
+            if (dist(groupPos(g)) < cellW * 0.7) return g
+        if (openGroup < 0 || islandPos.length === 0) return -1
+        const near = Math.min(...Array.from(islandPos).map(dist))
+        const main = [plusPos]
+        for (let i = 0; i < apps.length; i++) main.push(slotPos(i))
+        return near < cellW * 1.6 && near < Math.min(...main.map(dist)) ? openGroup : -1
+    }
+
+    // dropping an icon: into a group, into a new one, out of a group, or reorder
+    function drop(id, fromGroup, x, y) {
+        const dist = p => Math.hypot(p.x - x, p.y - y)
+        const nextApps = root.apps.slice()
+        const nextGroups = copyGroups()
+        const join = fromGroup < 0 ? joinTarget(x, y) : -1
+        const take = () => {
+            if (fromGroup < 0) nextApps.splice(nextApps.indexOf(id), 1)
+            else nextGroups[fromGroup].apps.splice(nextGroups[fromGroup].apps.indexOf(id), 1)
         }
-        if (best === from) return
-        const next = root.apps.slice()
-        next.splice(best, 0, next.splice(from, 1)[0])
-        root.configEntry.apps = next
+
+        if (join >= 0) {
+            take()
+            nextGroups[join].apps.push(id)
+            save(nextApps, nextGroups)
+            return
+        }
+        for (let g = 0; g < nextGroups.length; g++) {
+            if (g === fromGroup || dist(groupPos(g)) >= cellW * 0.7) continue
+            take()
+            nextGroups[g].apps.push(id)
+            save(nextApps, nextGroups)
+            return
+        }
+        if (fromGroup < 0 && dist(plusPos) < cellW * 0.7) {
+            addGroup([id])
+            return
+        }
+
+        // nearest place in the list the icon came from
+        const list = fromGroup < 0 ? nextApps : nextGroups[fromGroup].apps
+        const places = fromGroup < 0 ? list.map((a, i) => slotPos(i)) : root.islandPos
+        const from = list.indexOf(id)
+        let best = -1, bestDist = cellW * 0.8
+        places.forEach((p, i) => { if (dist(p) < bestDist) { best = i; bestDist = dist(p) } })
+        if (best >= 0) {
+            list.splice(best, 0, list.splice(from, 1)[0])
+        } else if (fromGroup >= 0) {
+            const main = [plusPos]
+            for (let i = 0; i < Math.max(baseCount, apps.length + 1); i++) main.push(slotPos(i))
+            if (!main.some(p => dist(p) < cellW)) return
+            take()
+            nextApps.push(id)
+        } else return
+        save(nextApps, nextGroups)
     }
 
     function openPicker() {
@@ -136,26 +281,6 @@ AbstractBackgroundWidget {
         GlobalStates.desktopWidgetKeyboardFocus = false
     }
     Component.onDestruction: if (root.picking) GlobalStates.desktopWidgetKeyboardFocus = false
-
-    // a hexagon as an image: one cached texture per colour, no per-frame geometry
-    component Hex: Image {
-        id: hex
-        property color fill
-        property color line: "transparent"
-        function paint(name, c) {
-            return name + "='rgb(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255)
-                + ")' " + name + "-opacity='" + c.a + "'"
-        }
-        width: root.cellW - 6
-        height: root.cellH - 6
-        sourceSize: Qt.size(Math.round(width * 2), Math.round(height * 2))
-        smooth: true
-        mipmap: true
-        source: "data:image/svg+xml;utf8," + encodeURIComponent(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='144' height='168' viewBox='0 0 72 84'>"
-            + "<path d='M36 1 71 21.5V62.5L36 83 1 62.5V21.5Z' stroke-width='2' stroke-linejoin='round' "
-            + paint("fill", fill) + " " + paint("stroke", line) + "/></svg>")
-    }
 
     component HoverArea: MouseArea {
         id: area
@@ -182,21 +307,28 @@ AbstractBackgroundWidget {
         }
     }
 
+    // one launcher: the main rows first, then the open group
     Repeater {
-        model: ScriptModel { values: root.apps }
+        model: ScriptModel { values: root.apps.concat(root.groups[root.openGroup]?.apps ?? []) }
         delegate: Item {
             id: slot
             required property string modelData
             required property int index
+            readonly property int group: index < root.apps.length ? -1 : root.openGroup
+            readonly property int place: island ? index - root.apps.length : index
 
             // reactive, so icons appear even if apps load later
             readonly property var entry: AppSearch.list.find(a => a.id === modelData) ?? null
-            readonly property bool extra: index >= root.baseCount
-            readonly property bool shown: !extra
-                || (root.expanded && index - root.baseCount < root.outerPos.length)
-            readonly property point home: shown || extra && index - root.baseCount < root.outerPos.length
-                ? root.slotPos(index) : root.center
+            readonly property bool island: group >= 0
+            readonly property bool extra: island || place >= root.baseCount
+            readonly property int order: island ? place : root.groups.length + place - root.baseCount
+            readonly property int count: island ? (root.groups[group]?.apps.length ?? 1) : root.extraCount
+            readonly property bool shown: !extra || root.expanded
+            readonly property point origin: island ? root.groupPos(group) : root.center
+            readonly property point home: island ? (root.islandPos[place] ?? origin) : root.slotPos(place)
             property bool held: false
+            readonly property int target: held && !island ? root.joinTarget(hx, hy) : -1
+            readonly property int tone: island ? group : target
 
             // hx/hy: grid position (animated while rearranging), t: how far unfolded
             property real hx: home.x
@@ -204,26 +336,32 @@ AbstractBackgroundWidget {
             Behavior on hx { enabled: !slot.held; NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
             Behavior on hy { enabled: !slot.held; NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
 
-            readonly property real start: extra
-                ? 0.4 * (index - root.baseCount) / Math.max(1, root.apps.length - root.baseCount - 1) : 0
-            readonly property real u: extra ? Math.max(0, Math.min(1, (root.progress - start) / 0.6)) : 1
+            readonly property real start: extra ? 0.4 * order / Math.max(1, count - 1) : 0
+            readonly property real u: !extra ? 1 : Math.max(0, Math.min(1,
+                ((island ? Math.min(root.islandProgress, root.progress) : root.progress) - start) / 0.6))
             readonly property real t: extra ? root.spring(u) : 1
 
             width: root.cellW
             height: root.cellH
-            x: root.center.x + (hx - root.center.x) * t
-            y: root.center.y + (hy - root.center.y) * t
-            z: held ? 10 : extra ? 0 : 1
-            opacity: Math.min(1, u * 2.5)
+            x: origin.x + (hx - origin.x) * t
+            y: origin.y + (hy - origin.y) * t
+            z: held ? 10 : mouse.containsMouse ? 5 : island ? 3 : extra ? 0 : 1
+            opacity: Math.min(1, u * 2.5) * (root.openGroup >= 0 && !island && extra && !held ? 0.55 : 1)
             scale: held ? 1.15 : 0.5 + 0.5 * t
             visible: opacity > 0
             enabled: shown
 
-            Item {
+            HexBody {
+                widget: root
                 id: body
-                anchors.fill: parent
-                scale: mouse.pressed && !slot.held ? 0.94 : mouse.containsMouse ? 1.1 : 1
-                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                spot: Qt.point(slot.hx + root.cellW / 2, slot.hy + root.cellH / 2)
+                hovered: mouse.containsMouse
+                pressed: mouse.pressed
+                held: slot.held
+                fill: slot.tone >= 0 ? Qt.tint(Appearance.colors.colSecondaryContainer, Qt.alpha(root.groupColor(slot.tone), 0.45))
+                    : Appearance.colors.colSecondaryContainer
+                hoverFill: Appearance.colors.colSecondaryContainerHover
+                line: slot.tone >= 0 ? root.groupColor(slot.tone) : root.editing ? Appearance.colors.colPrimary : "transparent"
 
                 SequentialAnimation on rotation {
                     running: root.editing && !slot.held
@@ -233,12 +371,6 @@ AbstractBackgroundWidget {
                     NumberAnimation { to: -3; duration: 110 }
                 }
 
-                Hex {
-                    anchors.centerIn: parent
-                    fill: mouse.containsMouse ? Appearance.colors.colSecondaryContainerHover
-                        : Appearance.colors.colSecondaryContainer
-                    line: root.editing ? Appearance.colors.colPrimary : "transparent"
-                }
                 Image {
                     anchors.centerIn: parent
                     width: root.cellW * 0.54
@@ -248,6 +380,8 @@ AbstractBackgroundWidget {
                     mipmap: true
                     asynchronous: true
                     source: Quickshell.iconPath(slot.entry?.icon ?? "", "image-missing")
+                    scale: mouse.containsMouse ? 1.08 : 1
+                    Behavior on scale { NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 3 } }
                 }
             }
 
@@ -263,18 +397,19 @@ AbstractBackgroundWidget {
 
                 function startHold() {
                     root.editing = true
-                    root.dragIndex = slot.index
+                    root.dragId = slot.modelData
                     slot.held = true
                     wasHeld = true
                 }
                 function endHold() {
                     if (!slot.held) return
-                    const from = slot.index, x = slot.hx, y = slot.hy
+                    const id = slot.modelData, from = slot.group, x = slot.hx, y = slot.hy
                     slot.held = false
-                    root.dragIndex = -1
-                    root.moveApp(from, x, y)
+                    root.dragId = ""
                     slot.hx = Qt.binding(() => slot.home.x)
                     slot.hy = Qt.binding(() => slot.home.y)
+                    // save after the event ends: it may destroy this item
+                    Qt.callLater(root.drop, id, from, x, y)
                     if (!root.hovering) collapseTimer.restart()
                 }
 
@@ -290,6 +425,7 @@ AbstractBackgroundWidget {
                     if (!slot.held) return
                     slot.hx += event.x - grab.x
                     slot.hy += event.y - grab.y
+                    if (!slot.island && slot.target >= 0) root.openGroup = slot.target
                 }
                 onReleased: endHold()
                 onCanceled: endHold()
@@ -317,31 +453,338 @@ AbstractBackgroundWidget {
         }
     }
 
-    // add button; "done" while rearranging
+    // name of the open group
+    Rectangle {
+        readonly property var spots: Array.from(root.islandPos)
+        visible: root.openGroup >= 0 && spots.length > 0
+        opacity: Math.min(root.islandProgress, root.progress)
+        x: spots.length ? (Math.min(...spots.map(p => p.x)) + Math.max(...spots.map(p => p.x)) + root.cellW - width) / 2 : 0
+        y: spots.length ? Math.min(...spots.map(p => p.y)) - height - 2 : 0
+        z: 6
+        width: title.implicitWidth + 24
+        height: 26
+        radius: 13
+        color: root.groupColor(root.openGroup)
+        StyledText {
+            id: title
+            anchors.centerIn: parent
+            text: root.groups[root.openGroup]?.name ?? ""
+            font.weight: Font.Bold
+            color: "#16181e"
+        }
+    }
+
+    // group cells
+    Repeater {
+        model: root.groups.length
+        delegate: Item {
+            id: folder
+            required property int index
+            readonly property var info: root.groups[index]
+            readonly property point home: root.groupPos(index)
+            readonly property real start: 0.4 * index / Math.max(1, root.extraCount - 1)
+            readonly property real u: Math.max(0, Math.min(1, (root.progress - start) / 0.6))
+            readonly property real t: root.spring(u)
+
+            width: root.cellW
+            height: root.cellH
+            x: root.center.x + (home.x - root.center.x) * t
+            y: root.center.y + (home.y - root.center.y) * t
+            z: folderArea.containsMouse ? 5 : 2
+            opacity: Math.min(1, u * 2.5)
+            scale: 0.5 + 0.5 * t
+            visible: opacity > 0
+            enabled: root.expanded
+
+            HexBody {
+                widget: root
+                spot: Qt.point(folder.home.x + root.cellW / 2, folder.home.y + root.cellH / 2)
+                hovered: folderArea.containsMouse
+                pressed: folderArea.pressed
+                fill: root.groupColor(folder.index)
+                hoverFill: Qt.lighter(root.groupColor(folder.index), 1.15)
+                line: root.openGroup === folder.index || root.editing ? "white" : "transparent"
+
+                Column {
+                    anchors.centerIn: parent
+                    MaterialSymbol {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: folder.info?.icon ?? "folder"
+                        iconSize: 26
+                        color: "#16181e"
+                    }
+                    StyledText {
+                        width: root.cellW - 16
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                        text: folder.info?.name ?? ""
+                        font.pixelSize: 11
+                        font.weight: Font.Bold
+                        color: "#16181e"
+                    }
+                }
+            }
+
+            HoverArea {
+                id: folderArea
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                cursorShape: Qt.PointingHandCursor
+                onContainsMouseChanged: {
+                    if (containsMouse && root.dragId === "") {
+                        root.wantedGroup = folder.index
+                        groupTimer.restart()
+                    } else if (root.wantedGroup === folder.index) groupTimer.stop()
+                }
+                onClicked: event => {
+                    root.openGroup = folder.index
+                    if (event.button === Qt.RightButton || root.editing) root.namingGroup = folder.index
+                }
+
+                Loader {
+                    anchors.fill: parent
+                    active: folderArea.containsMouse && root.namingGroup < 0 && root.openGroup !== folder.index
+                    sourceComponent: Item {
+                        StyledToolTip {
+                            extraVisibleCondition: true
+                            alternativeVisibleCondition: true
+                            text: (folder.info?.name ?? "") + " · " + Lang.t.settingsHint
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // group settings: name, colour, icon, delete
+    Loader {
+        active: root.namingGroup >= 0 && root.expanded
+        z: 30
+        readonly property point at: root.groupPos(Math.max(0, root.namingGroup))
+        x: root.targetX + at.x + root.cellW + 248 <= root.screenWidth ? at.x + root.cellW + 8 : at.x - 248
+        y: Math.max(-root.targetY, Math.min(at.y - 60, root.screenHeight - root.targetY - 240))
+
+        sourceComponent: Rectangle {
+            width: 240
+            height: column.implicitHeight + 20
+            radius: Appearance.rounding.normal
+            color: Appearance.colors.colLayer0
+            border.width: 2
+            border.color: root.groupColor(root.namingGroup)
+
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Escape) root.namingGroup = -1
+                event.accepted = true
+            }
+            HoverArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                preventStealing: true
+            }
+            Column {
+                id: column
+                anchors { top: parent.top; left: parent.left; right: parent.right; margins: 10 }
+                spacing: 10
+
+                Rectangle {
+                    width: parent.width
+                    height: 34
+                    radius: 17
+                    color: Appearance.colors.colLayer1
+
+                    HoverArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.IBeamCursor
+                        onPressed: {
+                            GlobalStates.desktopWidgetKeyboardFocus = true
+                            name.forceActiveFocus()
+                        }
+                    }
+                    TextInput {
+                        id: name
+                        anchors { fill: parent; leftMargin: 14; rightMargin: 14 }
+                        verticalAlignment: TextInput.AlignVCenter
+                        clip: true
+                        maximumLength: 24
+                        color: Appearance.colors.colOnLayer1
+                        font.pixelSize: Appearance.font.pixelSize.normal
+                        Component.onCompleted: {
+                            text = root.groups[root.namingGroup]?.name ?? ""
+                            Qt.callLater(() => { name.forceActiveFocus(); name.selectAll() })
+                        }
+                        onTextEdited: root.editGroup(root.namingGroup, { name: text })
+                        onAccepted: root.namingGroup = -1
+                    }
+                }
+                Grid {
+                    columns: 8
+                    spacing: 4
+                    Repeater {
+                        model: root.palette
+                        delegate: HoverArea {
+                            id: swatch
+                            required property string modelData
+                            width: 24
+                            height: 24
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.editGroup(root.namingGroup, { color: swatch.modelData })
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 12
+                                color: swatch.modelData
+                                border.width: root.groupColor(root.namingGroup) == swatch.modelData ? 3 : 0
+                                border.color: "white"
+                            }
+                        }
+                    }
+                }
+                Row {
+                    spacing: 4
+                    Repeater {
+                        model: root.presets
+                        delegate: HoverArea {
+                            id: choice
+                            required property var modelData
+                            width: 28
+                            height: 28
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.editGroup(root.namingGroup, { icon: choice.modelData.icon })
+                            MaterialSymbol {
+                                anchors.centerIn: parent
+                                text: choice.modelData.icon
+                                iconSize: 22
+                                color: root.groups[root.namingGroup]?.icon === choice.modelData.icon
+                                    ? root.groupColor(root.namingGroup) : Appearance.colors.colSubtext
+                            }
+                        }
+                    }
+                }
+                Item {
+                    width: parent.width
+                    height: 30
+                    HoverArea {
+                        anchors.left: parent.left
+                        width: 110
+                        height: parent.height
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.dissolveGroup(root.namingGroup)
+                        StyledText {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Lang.t.deleteGroup
+                            color: Appearance.colors.colSubtext
+                        }
+                    }
+                    HoverArea {
+                        anchors.right: parent.right
+                        width: 80
+                        height: parent.height
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.namingGroup = -1
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 15
+                            color: Appearance.colors.colPrimary
+                        }
+                        StyledText {
+                            anchors.centerIn: parent
+                            text: Lang.t.done
+                            color: Appearance.colors.colOnPrimary
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // "+" button: add an app or a group; finishes rearranging,
+    // and an icon dropped on it starts a new group
     Item {
         x: root.plusPos.x
         y: root.plusPos.y
         width: root.cellW
         height: root.cellH
+        scale: 0.65
+        opacity: root.progress
+        visible: opacity > 0
 
-        Hex {
-            anchors.centerIn: parent
-            fill: plusArea.containsMouse ? Appearance.colors.colPrimaryHover : Appearance.colors.colPrimary
-        }
-        MaterialSymbol {
-            anchors.centerIn: parent
-            text: root.editing ? "check" : "add"
-            iconSize: 30
-            color: Appearance.colors.colOnPrimary
+        HexBody {
+            widget: root
+            spot: Qt.point(root.plusPos.x + root.cellW / 2, root.plusPos.y + root.cellH / 2)
+            hovered: plusArea.containsMouse
+            pressed: plusArea.pressed
+            fill: Appearance.colors.colPrimary
+            hoverFill: Appearance.colors.colPrimaryHover
+
+            MaterialSymbol {
+                anchors.centerIn: parent
+                text: root.dragId !== "" ? "create_new_folder" : root.editing ? "check" : "add"
+                iconSize: 36
+                color: Appearance.colors.colOnPrimary
+            }
         }
         HoverArea {
             id: plusArea
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
             onClicked: {
-                if (root.editing) root.editing = false
+                if (root.editing) { root.editing = false; root.namingGroup = -1 }
                 else if (root.picking) root.closePicker()
-                else root.openPicker()
+                else root.adding = !root.adding
+            }
+        }
+    }
+
+    Loader {
+        active: root.adding && root.expanded
+        z: 30
+        x: root.targetX + root.plusPos.x + root.cellW + 176 <= root.screenWidth
+            ? root.plusPos.x + root.cellW - 6 : root.plusPos.x - 170
+        y: root.plusPos.y + 8
+
+        sourceComponent: Rectangle {
+            width: 176
+            height: menu.implicitHeight + 12
+            radius: Appearance.rounding.normal
+            color: Appearance.colors.colLayer0
+            border.width: 1
+            border.color: Appearance.colors.colLayer0Border
+
+            HoverArea { anchors.fill: parent }
+            Column {
+                id: menu
+                anchors { top: parent.top; left: parent.left; right: parent.right; margins: 6 }
+                Repeater {
+                    model: [{ text: Lang.t.addApp, icon: "apps" }, { text: Lang.t.newGroup, icon: "create_new_folder" }]
+                    delegate: HoverArea {
+                        id: option
+                        required property var modelData
+                        required property int index
+                        width: menu.width
+                        height: 36
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (index === 0) { root.adding = false; root.openPicker() }
+                            else root.addGroup([])
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Appearance.rounding.small
+                            color: option.containsMouse ? Appearance.colors.colLayer1Hover : "transparent"
+                        }
+                        MaterialSymbol {
+                            id: optionIcon
+                            anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                            text: option.modelData.icon
+                            iconSize: 20
+                            color: Appearance.colors.colPrimary
+                        }
+                        StyledText {
+                            anchors { left: optionIcon.right; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                            text: option.modelData.text
+                            color: Appearance.colors.colOnLayer0
+                        }
+                    }
+                }
             }
         }
     }
@@ -436,7 +879,7 @@ AbstractBackgroundWidget {
                 delegate: MouseArea {
                     id: row
                     required property var modelData
-                    readonly property bool added: root.apps.includes(modelData.id)
+                    readonly property bool added: root.hasApp(modelData.id)
                     width: ListView.view.width
                     height: 44
                     hoverEnabled: true
@@ -474,3 +917,4 @@ AbstractBackgroundWidget {
         }
     }
 }
+
