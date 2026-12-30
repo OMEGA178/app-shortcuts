@@ -4,6 +4,8 @@
 
 Skróty do programów w układzie plastra miodu na pulpicie [end4-pC](https://github.com/pctrade/end4-pC). Pięć jest zawsze widocznych, reszta rozwija się po najechaniu.
 
+Rozwijanie jest płynne i można je zawrócić w pół drogi. Przeciągnięcie za ikonę przesuwa cały widżet (przy swobodnym położeniu i odblokowanych widżetach).
+
 ![Rozwijanie](docs/unfold.gif)
 
 | Czynność | Efekt |

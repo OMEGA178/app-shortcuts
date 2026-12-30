@@ -4,6 +4,8 @@
 
 A honeycomb of app launchers for the [end4-pC](https://github.com/pctrade/end4-pC) desktop. Five apps stay visible, the rest unfold on hover.
 
+Unfolding is smooth and can be reversed halfway. Dragging an icon moves the whole widget (with free placement and unlocked widgets).
+
 ![Unfolding](docs/unfold.gif)
 
 | Action | Result |
