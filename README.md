@@ -21,7 +21,7 @@ Unfolding is smooth and can be reversed halfway, and hovered cells zoom while th
 
 ![Closed](docs/closed.png)
 
-![Unfolding](docs/unfold.gif)
+![How it works](docs/demo-en.gif)
 
 ## Install
 ```sh

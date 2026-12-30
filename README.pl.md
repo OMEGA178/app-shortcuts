@@ -21,7 +21,7 @@ Rozwijanie jest płynne i można je zawrócić w pół drogi, a plaster pod mysz
 
 ![Zwinięty widżet](docs/closed.png)
 
-![Rozwijanie](docs/unfold.gif)
+![Jak to działa](docs/demo-pl.gif)
 
 ## Instalacja
 ```sh
