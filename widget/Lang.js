@@ -15,4 +15,7 @@ var t = {
     done: "Done",
     addApp: "Add app",
     newGroup: "New group",
+    move: "Move:",
+    mainRows: "Main rows",
+    remove: "Remove from widget",
 }

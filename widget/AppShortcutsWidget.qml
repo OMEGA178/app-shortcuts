@@ -11,7 +11,7 @@ import "Lang.js" as Lang
 
 /*
  * App launchers in a honeycomb: favourites in the top row, coloured groups below.
- * Left click: launch. Double right click: remove. Hold left: rearrange.
+ * Left click: launch. Right click: menu (move, new group, remove). Hold left: rearrange.
  * Groups: drag an icon onto a group, next to one of its apps, or onto "+" for a new group.
  * Hover a group to see its apps below; drag one back to the main rows to take it out.
  */
@@ -22,6 +22,8 @@ AbstractBackgroundWidget {
     visibleWhenLocked: false
     enabled: !GlobalStates.screenLocked
 
+    // no selection frame; an unselected widget also survives the Delete key
+    onSelectedChanged: if (selected) selected = false
     // dragging an icon moves the whole widget, except while rearranging or picking
     draggable: placementStrategy === "free" && !Config.options.background.widgetsLocked && !editing && !picking
     drag.filterChildren: true
@@ -50,6 +52,10 @@ AbstractBackgroundWidget {
     property int wantedGroup: -1
     property int namingGroup: -1
     property bool adding: false
+    // icon menu: which app moves, from where (-1: main rows) and where to show it
+    property string menuId: ""
+    property int menuFrom: -1
+    property point menuAt: Qt.point(0, 0)
     // centre of the hovered cell: its neighbours move slightly away
     property point hot: Qt.point(-10000, -10000)
     readonly property bool hovering: containsMouse || hoverCount > 0
@@ -98,6 +104,7 @@ AbstractBackgroundWidget {
             root.editing = false
             root.namingGroup = -1
             root.adding = false
+            root.menuId = ""
         }
     }
     // short delay so that crossing another group does not switch the open one
@@ -209,6 +216,29 @@ AbstractBackgroundWidget {
         if (!next[g]) return
         Object.assign(next[g], changes)
         root.configEntry.groups = next
+    }
+
+    // move from the menu: to >= 0 group, -1 main rows, -2 new group
+    function moveTo(id, to) {
+        const nextApps = root.apps.filter(a => a !== id)
+        const nextGroups = copyGroups().map(g => Object.assign(g, { apps: g.apps.filter(a => a !== id) }))
+        root.menuId = ""
+        if (to === -1) nextApps.push(id)
+        else if (to >= 0) nextGroups[to].apps.push(id)
+        else nextGroups.push({ name: Lang.t.group + " " + (nextGroups.length + 1), icon: "folder",
+                               color: palette[nextGroups.length % palette.length], apps: [id] })
+        save(nextApps, nextGroups)
+        if (to >= 0) { root.openGroup = to; root.wantedGroup = to }
+        if (to === -2) root.namingGroup = nextGroups.length - 1
+    }
+    function openMenu(id, from, x, y) {
+        if (root.menuId === id) { root.menuId = ""; return }
+        root.adding = false
+        root.namingGroup = -1
+        groupTimer.stop()
+        root.menuFrom = from
+        root.menuAt = Qt.point(x, y)
+        root.menuId = id
     }
 
     // group that an icon from the main rows joins when dropped here (-1: none):
@@ -415,6 +445,7 @@ AbstractBackgroundWidget {
 
                 onPressed: event => {
                     wasHeld = false
+                    if (event.button === Qt.LeftButton) root.menuId = ""
                     grab = Qt.point(event.x, event.y)
                     if (event.button === Qt.LeftButton && root.editing) startHold()
                 }
@@ -430,17 +461,18 @@ AbstractBackgroundWidget {
                 onReleased: endHold()
                 onCanceled: endHold()
                 onClicked: event => {
-                    if (event.button !== Qt.LeftButton || wasHeld || root.editing) return
+                    if (event.button === Qt.RightButton) {
+                        if (!slot.held) root.openMenu(slot.modelData, slot.group, slot.hx, slot.hy)
+                        return
+                    }
+                    if (wasHeld || root.editing) return
                     slot.entry?.execute()
-                }
-                onDoubleClicked: event => {
-                    if (event.button === Qt.RightButton) root.removeApp(slot.modelData)
                 }
 
                 // tooltip is created on hover only
                 Loader {
                     anchors.fill: parent
-                    active: mouse.containsMouse && !slot.held
+                    active: mouse.containsMouse && !slot.held && root.menuId === ""
                     sourceComponent: Item {
                         StyledToolTip {
                             extraVisibleCondition: true
@@ -781,6 +813,83 @@ AbstractBackgroundWidget {
                         StyledText {
                             anchors { left: optionIcon.right; leftMargin: 10; verticalCenter: parent.verticalCenter }
                             text: option.modelData.text
+                            color: Appearance.colors.colOnLayer0
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // icon menu: pick where the app goes
+    Loader {
+        active: root.menuId !== "" && root.expanded
+        z: 40
+        readonly property real boxWidth: 210
+        x: root.targetX + root.menuAt.x + root.cellW + boxWidth <= root.screenWidth
+            ? root.menuAt.x + root.cellW - 6 : root.menuAt.x - boxWidth + 6
+        y: Math.max(-root.targetY, Math.min(root.menuAt.y, root.screenHeight - root.targetY - (item?.height ?? 0)))
+
+        sourceComponent: Rectangle {
+            width: 210
+            height: moves.implicitHeight + 12
+            radius: Appearance.rounding.normal
+            color: Appearance.colors.colLayer0
+            border.width: 1
+            border.color: Appearance.colors.colLayer0Border
+
+            HoverArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; preventStealing: true }
+            Column {
+                id: moves
+                anchors { top: parent.top; left: parent.left; right: parent.right; margins: 6 }
+                StyledText {
+                    width: parent.width
+                    height: 26
+                    leftPadding: 8
+                    elide: Text.ElideRight
+                    text: Lang.t.move + " " + (AppSearch.list.find(a => a.id === root.menuId)?.name ?? root.menuId)
+                    color: Appearance.colors.colSubtext
+                }
+                Repeater {
+                    model: {
+                        const list = root.groups.map((g, i) => ({ text: g.name, icon: g.icon ?? "folder", to: i, tint: root.groupColor(i) }))
+                            .filter(o => o.to !== root.menuFrom)
+                        const tint = Appearance.colors.colPrimary
+                        if (root.menuFrom >= 0) list.unshift({ text: Lang.t.mainRows, icon: "home", to: -1, tint: tint })
+                        list.push({ text: Lang.t.newGroup, icon: "create_new_folder", to: -2, tint: tint })
+                        list.push({ text: Lang.t.remove, icon: "delete", to: -3, tint: Appearance.colors.colSubtext })
+                        return list
+                    }
+                    delegate: HoverArea {
+                        id: move
+                        required property var modelData
+                        width: moves.width
+                        height: 32
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            const id = root.menuId, to = move.modelData.to
+                            // after the event ends: saving removes this row
+                            Qt.callLater(() => {
+                                if (to === -3) { root.menuId = ""; root.removeApp(id) }
+                                else root.moveTo(id, to)
+                            })
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Appearance.rounding.small
+                            color: move.containsMouse ? Appearance.colors.colLayer1Hover : "transparent"
+                        }
+                        MaterialSymbol {
+                            id: moveIcon
+                            anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                            text: move.modelData.icon
+                            iconSize: 20
+                            color: move.modelData.tint
+                        }
+                        StyledText {
+                            anchors { left: moveIcon.right; right: parent.right; leftMargin: 10; rightMargin: 6; verticalCenter: parent.verticalCenter }
+                            elide: Text.ElideRight
+                            text: move.modelData.text
                             color: Appearance.colors.colOnLayer0
                         }
                     }

@@ -15,7 +15,7 @@ A honeycomb of app launchers for the [end4-pC](https://github.com/pctrade/end4-p
 | drag an icon onto **+** | new group with that app |
 | drag an icon from a group to the main rows | take it out |
 | right click a group | name, colour, icon, delete |
-| double right click an app | remove |
+| right click an app | menu: move to a group or the main rows, new group, remove |
 
 Unfolding is smooth and can be reversed halfway, and hovered cells zoom while their neighbours give way. Dragging an icon moves the whole widget (with free placement and unlocked widgets).
 

@@ -15,7 +15,7 @@ Skróty do programów w układzie plastra miodu na pulpicie [end4-pC](https://gi
 | przeciągnięcie ikony na **+** | nowa grupa z tą aplikacją |
 | przeciągnięcie ikony z grupy na główne rzędy | wyjęcie z grupy |
 | prawy klik na grupie | nazwa, kolor, ikona, usunięcie |
-| dwa kliki prawym na aplikacji | usunięcie |
+| prawy klik na aplikacji | menu: przeniesienie do grupy lub na główny plaster, nowa grupa, usunięcie |
 
 Rozwijanie jest płynne i można je zawrócić w pół drogi, a plaster pod myszką rośnie i odsuwa sąsiadów. Przeciągnięcie za ikonę przesuwa cały widżet (przy swobodnym położeniu i odblokowanych widżetach).
 

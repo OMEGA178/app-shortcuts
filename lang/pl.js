@@ -15,4 +15,7 @@ var t = {
     done: "Gotowe",
     addApp: "Dodaj aplikację",
     newGroup: "Nowa grupa",
+    move: "Przenieś:",
+    mainRows: "Główny plaster",
+    remove: "Usuń z widżetu",
 }
